@@ -17,10 +17,10 @@ const INPUT_DIR: string = process.env.MAKEFUN_INPUT_DIR || "/input";
 const OUTPUT_DIR: string = process.env.MAKEFUN_OUTPUT_DIR || "/output";
 
 // Deterministic work budgets (operation counts, never wall time).
-const MAX_DFS_NODES_PER_INSTANCE = 3000;
-const MAX_LINE_SOLVES_PER_INSTANCE = 80000;
+const MAX_DFS_NODES_PER_INSTANCE = 20000;
+const MAX_LINE_SOLVES_PER_INSTANCE = 150000;
 const MAX_LINE_SOLVES_TOTAL = 500000;
-const COUNT_CAP = 100000;
+const COUNT_CAP = 1e15;
 const ENUM_CAP = 64;
 
 let totalLineSolves = 0;
@@ -233,15 +233,29 @@ class Instance {
   }
 
   // Worklist propagation. Returns 0 = ok, 1 = contradiction, 2 = budget.
-  propagate(grid: Int8Array): number {
+  // seedLines: lines to start from. null means all lines (full pass).
+  // A seeded pass is valid because only lines whose known cells changed
+  // (plus the guessed line itself) can produce new forced cells; every
+  // other line was already solved to fixpoint with the same known cells.
+  propagate(grid: Int8Array, seedLines: number[] | null): number {
     const H = this.H;
     const W = this.W;
     const total = H + W;
     const inQ = new Uint8Array(total);
     const queue: number[] = [];
-    for (let l = 0; l < total; l++) {
-      queue.push(l);
-      inQ[l] = 1;
+    const seeds = seedLines;
+    if (seeds === null) {
+      for (let l = 0; l < total; l++) {
+        queue.push(l);
+        inQ[l] = 1;
+      }
+    } else {
+      for (const l of seeds) {
+        if (inQ[l] === 0) {
+          queue.push(l);
+          inQ[l] = 1;
+        }
+      }
     }
     while (queue.length > 0) {
       const l = queue.pop();
@@ -361,13 +375,13 @@ class Instance {
     return out;
   }
 
-  dfs(grid: Int8Array): boolean {
+  dfs(grid: Int8Array, seedLines: number[] | null): boolean {
     this.dfsNodes++;
     if (this.dfsNodes > MAX_DFS_NODES_PER_INSTANCE) {
       this.budgetHit = true;
       return false;
     }
-    const st = this.propagate(grid);
+    const st = this.propagate(grid, seedLines);
     if (st !== 0) return false;
     if (this.isSolved(grid)) {
       this.solution = grid.slice();
@@ -385,11 +399,17 @@ class Instance {
     if (placements.length <= ENUM_CAP) {
       for (const p of placements) {
         const child = grid.slice();
+        // Seed: the guessed line itself plus the perpendicular line of
+        // every cell this guess newly fixes (was -1, now 0/1).
+        const seed: number[] = [choice.isRow ? choice.idx : this.H + choice.idx];
         for (let i = 0; i < choice.n; i++) {
           const gi = choice.isRow ? choice.idx * W + i : i * W + choice.idx;
+          if (grid[gi] === -1) {
+            seed.push(choice.isRow ? this.H + i : i);
+          }
           child[gi] = p[i];
         }
-        if (this.dfs(child)) return true;
+        if (this.dfs(child, seed)) return true;
         if (this.budgetHit) return false;
       }
       return false;
@@ -401,10 +421,16 @@ class Instance {
     }
     if (cell === -1) return false;
     const gi = choice.isRow ? choice.idx * W + cell : cell * W + choice.idx;
+    // Seed: only the guessed line and the perpendicular line through
+    // the guessed cell — those are the only lines that can change.
+    const cellSeed: number[] = [
+      choice.isRow ? choice.idx : this.H + choice.idx,
+      choice.isRow ? this.H + cell : cell,
+    ];
     for (const v of [1, 0]) {
       const child = grid.slice();
       child[gi] = v;
-      if (this.dfs(child)) return true;
+      if (this.dfs(child, cellSeed)) return true;
       if (this.budgetHit) return false;
     }
     return false;
@@ -416,9 +442,9 @@ class Instance {
     this.dfsNodes = 0;
     this.lineSolves = 0;
     if (totalLineSolves < MAX_LINE_SOLVES_TOTAL) {
-      this.dfs(grid);
+      this.dfs(grid, null);
     } else {
-      this.propagate(grid);
+      this.propagate(grid, null);
     }
     if (this.solution !== null) return this.solution;
     return grid;
