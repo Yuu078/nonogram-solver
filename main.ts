@@ -102,9 +102,15 @@ class LineSolver {
       }
     }
 
-    // Backward reachability (can still complete to the end state).
+    // Backward reachability (can still complete to an end state).
+    // Two accepting states at position n: all blocks done and closed
+    // (k, 0), and the last block finished exactly at the final cell
+    // (k-1, clue[k-1]) with no trailing separator needed.
     bw.fill(0, 0, (n + 1) * S);
     bw[n * S + k * stride] = 1;
+    if (k >= 1) {
+      bw[n * S + (k - 1) * stride + clue[k - 1]] = 1;
+    }
     for (let i = n - 1; i >= 0; i--) {
       const base = i * S;
       const nbase = (i + 1) * S;
@@ -153,6 +159,7 @@ class LineSolver {
     }
 
     // Count placements (capped), following forward-reachable states.
+    // Placements end in either accepting state, so sum both counts.
     cnt.fill(0, 0, (n + 1) * S);
     cnt[0] = 1;
     for (let i = 0; i < n; i++) {
@@ -180,7 +187,11 @@ class LineSolver {
         }
       }
     }
-    const count = cnt[n * S + k * stride];
+    let count = cnt[n * S + k * stride];
+    if (k >= 1) {
+      count += cnt[n * S + (k - 1) * stride + clue[k - 1]];
+      if (count > COUNT_CAP) count = COUNT_CAP;
+    }
     return { ok: !contradiction, count };
   }
 }
